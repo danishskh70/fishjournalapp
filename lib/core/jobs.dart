@@ -107,8 +107,76 @@ class Jobs extends ChangeNotifier {
     return false;
   }
 
+  /// New style job: the whole bill goes to the server in ONE request (all lines or none).
+  /// The job carries its own Idempotency-Key, so sending it again after a lost answer is safe.
+  Future<bool> _runBatch(Map<String, dynamic> j) async {
+    j['status'] = 'running';
+    notifyListeners();
+    final sale = j['kind'] == 'sale';
+    final items = j['items'] as List;
+    final lines = <Map<String, dynamic>>[
+      for (final it in items)
+        {
+          'fish_id': it['fish_id'],
+          'quantity': it['qty'],
+          if (it['rate'] != null) 'rate': it['rate'],
+        }
+    ];
+    final body = <String, dynamic>{
+      'journal_id': j['journal_id'],
+      sale ? 'hotel_id' : 'supplier_id': j['party_id'],
+      'items': lines,
+      if (!sale) 'paid_now': j['paid'] ?? '0',
+      if (!sale && j['mode'] != null) 'payment_mode': j['mode'],
+      if (!sale && '${j['bill_note'] ?? ''}'.trim().isNotEmpty)
+        'note': '${j['bill_note']}'.trim(),
+    };
+    try {
+      await Api.req('POST',
+          sale ? '/api/v1/hotel-sales/batch' : '/api/v1/purchases/batch',
+          body: body, key: '${j['key']}');
+      for (final it in items) {
+        it['st'] = 'done';
+        it['err'] = '';
+      }
+      j['status'] = 'done';
+      list.remove(j);
+      await _save();
+      notifyListeners();
+      tick.value++;
+      _announce(j);
+      return true;
+    } on ApiException catch (e) {
+      if (e.code == 0 ||
+          e.code == 401 ||
+          e.code >= 500 ||
+          e.errCode == 'idempotency_in_progress') {
+        j['status'] = 'waiting';
+        j['note'] = e.code == 401
+            ? 'Please log in again. Entries are safe on the phone.'
+            : 'No connection. Entries are safe on the phone and will be sent again.';
+        await _save();
+        notifyListeners();
+        return false;
+      }
+      // The server refused the whole bill: nothing was saved.
+      for (final it in items) {
+        it['st'] = 'failed';
+        it['err'] = e.message;
+      }
+      j['status'] = 'failed';
+      j['note'] = e.message;
+      await _save();
+      notifyListeners();
+      tick.value++;
+      _announce(j);
+      return true;
+    }
+  }
+
   /// Returns false when sending must pause (no internet / logged out / server asleep).
   Future<bool> _run(Map<String, dynamic> j) async {
+    if (j['batch'] == true) return _runBatch(j);
     j['status'] = 'running';
     notifyListeners();
     final sale = j['kind'] == 'sale';
@@ -161,6 +229,16 @@ class Jobs extends ChangeNotifier {
     final done = items.where((x) => x['st'] == 'done').length;
     final what = j['kind'] == 'sale' ? 'Sale' : 'Purchase';
     final ok = j['status'] == 'done';
+    if (j['batch'] == true) {
+      msgKey.currentState?.showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          backgroundColor: ok ? teal : coral,
+          content: Text(ok
+              ? '$what saved: ${j['party']} \u2022 ${items.length} fish'
+              : '$what NOT saved: ${j['party']}. Check the red note.')));
+      return;
+    }
     msgKey.currentState?.showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 6),
@@ -175,6 +253,7 @@ class Jobs extends ChangeNotifier {
       if (it['st'] == 'failed') it['st'] = 'todo';
     }
     j['status'] = 'waiting';
+    j['note'] = '';
     await _save();
     notifyListeners();
     kick();
@@ -215,10 +294,17 @@ class JobTray extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
                 child: Text(
-                    '$what • ${j['party']} • $done of ${items.length} saved',
+                    j['batch'] == true
+                        ? '$what \u2022 ${j['party']} \u2022 ${items.length} fish'
+                        : '$what \u2022 ${j['party']} \u2022 $done of ${items.length} saved',
                     style: const TextStyle(fontWeight: FontWeight.w700))),
           ]),
-          if (failed)
+          if (failed && j['batch'] == true)
+            Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(note,
+                    style: const TextStyle(color: coral, fontSize: 13)))
+          else if (failed)
             for (final x in bad)
               Padding(
                   padding: const EdgeInsets.only(top: 4),

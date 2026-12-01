@@ -82,13 +82,43 @@ class _DS extends State<DaySheet> {
 
   bool get closed => j != null && '${j!['status']}' == 'closed';
 
+  /// The server wants a reason every time a closed day is opened again.
+  Future<String?> askReason() async {
+    final rc = TextEditingController();
+    return showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: const Text('Open this day again?'),
+                content: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text(
+                      'You can correct it, but you must close it again after.'),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: rc,
+                      autofocus: true,
+                      maxLength: 500,
+                      decoration: const InputDecoration(
+                          labelText: 'Why? (for example: forgot one sale)')),
+                ]),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () {
+                        if (rc.text.trim().isEmpty) return;
+                        Navigator.pop(ctx, rc.text.trim());
+                      },
+                      child: const Text('Open again')),
+                ]));
+  }
+
   Future<void> reopen() async {
-    if (!await confirm(context,
-        'Open this day again to correct it? You must close it again after.'))
-      return;
+    final reason = await askReason();
+    if (reason == null || !mounted) return;
     try {
       await Api.req('POST', '/api/v1/journals/${j!['id']}/reopen',
-          body: {'confirm': true, 'reason': 'Corrected from app'});
+          body: {'confirm': true, 'reason': reason});
       if (!mounted) return;
       toast(context, 'Day opened again. Correct it, then End of Day.');
       Navigator.pop(context);
@@ -146,8 +176,9 @@ class _DS extends State<DaySheet> {
   }
 
   /// One block per account (supplier or hotel). Repeated rows of the same account are combined.
-  Widget acct(String name, List es, {bool purchase = false}) {
+  Widget acct(String name, List es, {bool purchase = false, num? paid}) {
     final amount = sum(es, 'amount');
+    final paidNow = paid ?? sum(es, 'paid_now');
     return Inner(
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -166,17 +197,173 @@ class _DS extends State<DaySheet> {
         Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-                'Paid ${inr(sum(es, 'paid_now'))} • Pending ${inr(sum(es, 'due_created'))}',
+                'Paid ${inr(paidNow)} • Pending ${inr(amount - paidNow)}',
                 style: const TextStyle(color: Colors.black54, fontSize: 12))),
     ]));
   }
 
-  List<Widget> groups(List es, String nameKey, {bool purchase = false}) {
+  List<Widget> groups(List es, String nameKey,
+      {bool purchase = false, List bills = const []}) {
     final g = <String, List>{};
     for (final e in es) {
       g.putIfAbsent('${e[nameKey]}', () => []).add(e);
     }
-    return [for (final k in g.keys) acct(k, g[k]!, purchase: purchase)];
+    // Bill lines carry no payment of their own: the bill holds it.
+    num paidOf(String k) {
+      num p = 0;
+      for (final e in g[k]!) {
+        if (e['bill_id'] == null) p += nz(e['paid_now']);
+      }
+      for (final b in bills) {
+        if ('${b['supplier_name']}' == k) p += nz(b['paid_now']);
+      }
+      return p;
+    }
+
+    return [
+      for (final k in g.keys)
+        acct(k, g[k]!, purchase: purchase, paid: purchase ? paidOf(k) : null)
+    ];
+  }
+
+  /// Expenses, udhar, savings and the money check of the day.
+  Widget extraCards(Map jj) {
+    final ms = M(jj['money_summary']);
+    final exp = M(jj['expenses']);
+    final ex = L(exp['entries']);
+    final ud = M(jj['udhar']);
+    final given = L(ud['given']), recd = L(ud['received']);
+    final sv = L(M(jj['savings'])['entries']);
+    final rc = ms['reconciliation'] == null ? null : M(ms['reconciliation']);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (ex.isNotEmpty)
+        card('Expenses today', Icons.receipt_long, coral, [
+          tbl([
+            'What',
+            'Amount'
+          ], [
+            for (final e in ex)
+              ['${e['category'] ?? e['description'] ?? 'Expense'}', inr(e['amount'])]
+          ], foot: [
+            'Total',
+            inr(exp['total'])
+          ], flex: [
+            3,
+            2
+          ]),
+        ]),
+      if (given.isNotEmpty || recd.isNotEmpty)
+        card('Udhar today', Icons.person_add, ocean, [
+          if (given.isNotEmpty) ...[
+            const Text('Given today',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            tbl([
+              'Name',
+              'Amount',
+              'Now'
+            ], [
+              for (final e in given)
+                [
+                  '${e['person_name']}',
+                  inr(e['amount']),
+                  e['status'] == 'cleared' ? 'Cleared' : inr(e['outstanding'])
+                ]
+            ], flex: [
+              3,
+              2,
+              2
+            ]),
+            const SizedBox(height: 10),
+          ],
+          if (recd.isNotEmpty) ...[
+            const Text('Paid back today',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            tbl([
+              'Name',
+              'Mode',
+              'Amount'
+            ], [
+              for (final e in recd)
+                [
+                  '${e['person_name']}',
+                  '${e['payment_mode']}'.toUpperCase(),
+                  inr(e['amount'])
+                ]
+            ], flex: [
+              3,
+              1,
+              2
+            ]),
+          ],
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                  'Still to get from everyone: ${inr(ud['outstanding_total'])}',
+                  style: const TextStyle(color: Colors.black54, fontSize: 12))),
+        ]),
+      if (sv.isNotEmpty)
+        card('Savings today', Icons.savings, teal, [
+          tbl([
+            'Type',
+            'Amount'
+          ], [
+            for (final e in sv)
+              [
+                e['entry_type'] == 'withdrawal' ? 'Taken out' : 'Put in',
+                inr(e['amount'])
+              ]
+          ], flex: [
+            3,
+            2
+          ]),
+        ]),
+      if (rc != null) card('Money check', Icons.fact_check, ocean, [_moneyCheck(rc)]),
+    ]);
+  }
+
+  Widget _kv(String l, String v, {bool bold = false, Color? col}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        Expanded(
+            child: Text(l,
+                style: TextStyle(
+                    fontWeight: bold ? FontWeight.w800 : FontWeight.w500))),
+        Text(v,
+            style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: bold ? 16 : 14,
+                color: col)),
+      ]));
+
+  Widget _moneyCheck(Map rc) {
+    final value = nz(rc['sales_value']);
+    final e = nz(rc['expenses_total']);
+    final g = nz(rc['udhar_given_total']);
+    final r = nz(rc['udhar_received_total']);
+    final expected = value - e - g + r;
+    final diff = nz(rc['difference_adjusted']);
+    final ok = diff.abs() < 0.005;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _kv('Walk-in sales value', inr(value)),
+      if (e > 0) _kv('Minus expenses', inr(e)),
+      if (g > 0) _kv('Minus udhar given', inr(g)),
+      if (r > 0) _kv('Plus old udhar paid back', inr(r)),
+      _kv('Money you should have', inr(expected), bold: true),
+      _kv('Cash + UPI you entered', inr(rc['cash_plus_upi'])),
+      const Divider(height: 14),
+      _kv(ok ? 'Matches' : (diff > 0 ? 'Short by' : 'Extra by'),
+          ok ? '' : inr(diff.abs()),
+          bold: true, col: ok ? teal : coral),
+      if (rc['sales_value_complete'] == false)
+        const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Some walk-in rates were not set, so the value is not complete.',
+                style: TextStyle(color: coral, fontSize: 12.5))),
+      const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Only a check. It never changes your accounts.',
+              style: TextStyle(color: Colors.black54, fontSize: 12.5))),
+    ]);
   }
 
   /// Fish card with two stacked lines: what came in, what went out.
@@ -317,7 +504,8 @@ class _DS extends State<DaySheet> {
       card('1. Stock', Icons.inventory_2, teal, [stockSection(jj)]),
       card('2. Purchases', Icons.shopping_basket, coral, [
         if (pur.isEmpty) const EmptyNote('No purchases.'),
-        ...groups(pur, 'supplier_name', purchase: true),
+        ...groups(pur, 'supplier_name',
+            purchase: true, bills: L(pu['bills'])),
         if (pur.isNotEmpty)
           Row(children: [
             Mini('Kg', qty(pt['total_quantity'])),
@@ -340,6 +528,31 @@ class _DS extends State<DaySheet> {
           const EmptyNote('Worked out at End of Day.')
         else if (nc.isEmpty)
           const EmptyNote('No walk-in sales.')
+        else if (nc.any((e) => e['value'] != null))
+          tbl([
+            'Fish',
+            'Kg',
+            'Rate',
+            'Value'
+          ], [
+            for (final e in nc)
+              [
+                '${e['fish_name']}',
+                qty(e['quantity']),
+                e['rate'] == null ? '-' : inr(e['rate']),
+                e['value'] == null ? '-' : inr(e['value'])
+              ]
+          ], foot: [
+            'Total',
+            qty(sa['total_normal_customer_quantity']),
+            '',
+            inr(sum(nc, 'value'))
+          ], flex: [
+            3,
+            1,
+            2,
+            2
+          ])
         else
           tbl([
             'Fish',
@@ -364,6 +577,7 @@ class _DS extends State<DaySheet> {
             Mini('Total', inr(m['total']), col: teal)
           ]),
       ]),
+      extraCards(jj),
       card('6. Payments today', Icons.swap_horiz, deep, [
         const Text('Received from hotels',
             style: TextStyle(fontWeight: FontWeight.w700)),

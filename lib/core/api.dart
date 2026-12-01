@@ -7,13 +7,22 @@ import 'cache.dart';
 class ApiException implements Exception {
   final int code;
   final String message;
-  ApiException(this.code, this.message);
+
+  /// Machine-readable error name sent by the v2 server (for example `older_open_journal`).
+  final String? errCode;
+
+  /// Whole error body from the server (v2), or null.
+  final Map? body;
+  ApiException(this.code, this.message, {this.errCode, this.body});
   @override
   String toString() => message;
 }
 
 class Api {
-  static const base = 'https://fish-journal.onrender.com';
+  /// Server address. Default = the live server. For local testing run:
+  /// flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
+  static const base = String.fromEnvironment('API_BASE_URL',
+      defaultValue: 'https://fish-journal.onrender.com');
   static const _s = FlutterSecureStorage();
   static String? _a, _r;
   static void Function()? onExpired;
@@ -137,12 +146,15 @@ class Api {
       {Map<String, dynamic>? body,
       Map<String, String>? q,
       bool auth = true,
-      bool retry = true}) async {
+      bool retry = true,
+      String? key}) async {
     final uri = Uri.parse(base + path)
         .replace(queryParameters: q == null || q.isEmpty ? null : q);
     final rq = http.Request(method, uri)
       ..headers['Content-Type'] = 'application/json';
     if (auth && _a != null) rq.headers['Authorization'] = 'Bearer $_a';
+    // Idempotency-Key: the server does the action only once even if we send it again.
+    if (key != null) rq.headers['Idempotency-Key'] = key;
     if (body != null) rq.body = jsonEncode(body);
     http.Response r;
     try {
@@ -160,6 +172,7 @@ class Api {
           body: body,
           q: q,
           retry: false,
+          key: key,
         );
       }
 
@@ -177,12 +190,33 @@ class Api {
         DataCache.i.invalidateAll();
       return data;
     }
-    throw ApiException(r.statusCode, _msg(r.statusCode, data));
+    throw ApiException(r.statusCode, _msg(r.statusCode, data),
+        errCode: data is Map && data['code'] is String
+            ? data['code'] as String
+            : null,
+        body: data is Map ? data : null);
   }
 
   static String _msg(int c, dynamic d) {
     if (c >= 500) return 'Server problem. Please try again shortly.';
     if (d is Map) {
+      // v2 server: whole batch refused -> list every problem line
+      if (d['code'] == 'batch_invalid' && d['errors'] is List) {
+        final lines = <String>[];
+        for (final e in d['errors'] as List) {
+          if (e is Map && e['message'] is String && !lines.contains(e['message'])) {
+            lines.add(e['message'] as String);
+          }
+        }
+        if (lines.isNotEmpty) return 'Nothing was saved.\n${lines.join('\n')}';
+      }
+      // v2 server: close problems come as a list of sentences in `detail`
+      final det = d['detail'];
+      if (det is List && det.isNotEmpty && det.every((e) => e is String)) {
+        return det.join('\n');
+      }
+      final msg = d['message'];
+      if (msg is String && msg.isNotEmpty) return msg;
       final x = d['detail'] ?? d['message'];
       if (x is String) return x;
       if (x is List) {

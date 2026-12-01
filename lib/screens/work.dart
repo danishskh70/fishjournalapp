@@ -7,8 +7,10 @@ import '../core/ui.dart';
 import 'entries.dart';
 import 'entry.dart';
 import 'close.dart';
+import 'money.dart';
 import 'pay.dart';
 import 'sheet.dart';
+import 'udhar.dart';
 
 /// The screen the owner stays on during the day. Two big fast actions.
 class WorkScreen extends StatefulWidget {
@@ -92,6 +94,14 @@ class _WS extends State<WorkScreen> {
     await Navigator.push(
         context, MaterialPageRoute(builder: (_) => PayScreen(hotel: hotel)));
     if (mounted) load(quiet: true);
+  }
+
+  Future<void> expense() async {
+    if (await showExpenseSheet(context) && mounted) load(quiet: true);
+  }
+
+  Future<void> udhar() async {
+    if (await showUdharSheet(context) && mounted) load(quiet: true);
   }
 
   Future<void> entries() async {
@@ -234,6 +244,19 @@ class _WS extends State<WorkScreen> {
                         onPressed: () => pay(false),
                         child: const Text('Pay supplier')))),
           ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+                child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: OutlinedButton(
+                        onPressed: expense, child: const Text('Expense')))),
+            Expanded(
+                child: Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: OutlinedButton(
+                        onPressed: udhar, child: const Text('Give udhar')))),
+          ]),
           const SizedBox(height: 16),
           Panel(
               onTap: entries,
@@ -253,6 +276,18 @@ class _WS extends State<WorkScreen> {
                           '${kg(sa['total_hotel_quantity'])}\n${inr(sa['total_hotel_amount'])}',
                           col: teal)
                     ]),
+                    if (nz(M(j!['money_summary'])['expenses_total']) > 0 ||
+                        nz(M(j!['money_summary'])['udhar_given_total']) > 0)
+                      Row(children: [
+                        if (nz(M(j!['money_summary'])['expenses_total']) > 0)
+                          Mini('Expenses',
+                              inr(M(j!['money_summary'])['expenses_total']),
+                              col: ocean),
+                        if (nz(M(j!['money_summary'])['udhar_given_total']) > 0)
+                          Mini('Udhar given',
+                              inr(M(j!['money_summary'])['udhar_given_total']),
+                              col: ocean),
+                      ]),
                     const Padding(
                         padding: EdgeInsets.only(top: 6),
                         child: Text('Tap to see, edit or delete entries',

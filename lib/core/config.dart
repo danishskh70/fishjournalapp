@@ -4,6 +4,16 @@ const githubRepo = 'danishskh70/fishjournalapp';
 
 /// What's new text, shown once after the app is updated. Add one entry per release.
 const Map<String, List<String>> changelog = {
+  '1.2.0': [
+    'Udhar: give credit to a person, take part payments, clear it in one tap',
+    'Expenses and Savings screens',
+    'Walk-in rates and a money check when you end the day',
+    'Morning stock is now optional (one tap to use yesterday\'s closing)',
+    'Bills are saved all together, once, even on a bad network',
+    'Cannot sell more fish than you have in stock',
+    'Reopening a closed day asks for a reason',
+    'Activity log in Settings',
+  ],
   '1.1.2': [
     'Faster loading with data caching',
     'Improved pull-to-refresh and automatic data refresh',

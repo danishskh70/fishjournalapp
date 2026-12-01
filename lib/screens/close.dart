@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/api.dart';
+import '../core/ids.dart';
 import '../core/jobs.dart';
 import '../core/ui.dart';
 import '../core/result.dart';
@@ -14,13 +15,12 @@ class CloseScreen extends StatefulWidget {
 }
 
 class _CL extends State<CloseScreen> {
-  List fish = [];
   final cs = <int, TextEditingController>{};
   final cash = TextEditingController(), upi = TextEditingController();
-  late final List rows = L(M(widget.j['stock'])['rows'])
-      .where((r) => nz(r['opening_quantity']) > 0 || nz(r['purchased']) > 0)
-      .toList();
+  // Every fish that is part of today's stock (opening, purchase or sale). Others need no number.
+  late final List rows = L(M(widget.j['stock'])['rows']);
   bool tried = false, busy = false;
+  String _key = '', _lastBody = '';
 
   @override
   void initState() {
@@ -28,30 +28,22 @@ class _CL extends State<CloseScreen> {
     for (final r in rows) {
       cs[r['fish_id'] as int] = TextEditingController();
     }
-    fetch('/api/v1/fish').then((l) {
-      if (mounted) setState(() => fish = l);
-    }).catchError((_) {});
+  }
+
+  /// New numbers = new request = new key. Same numbers again (a retry) = same key.
+  String keyFor(Map<String, dynamic> b) {
+    final s = b.toString();
+    if (_key.isEmpty || s != _lastBody) {
+      _key = newKey();
+      _lastBody = s;
+    }
+    return _key;
   }
 
   Map<String, dynamic> body() {
-    final ids = <int>{...cs.keys};
-    // Every fish that is in the day's stock (includes confirmed-zero rows).
-    for (final r in L(M(widget.j['stock'])['rows'])) {
-      ids.add(r['fish_id'] as int);
-    }
-    // Old backend only (no opening_suggestions key): keep sending all active fish as before.
-    if (!widget.j.containsKey('opening_suggestions')) {
-      for (final f in fish) {
-        ids.add(f['id'] as int);
-      }
-    }
     return {
       'stocks': [
-        for (final id in ids)
-          {
-            'fish_id': id,
-            'quantity': cs.containsKey(id) ? '${n(cs[id]!.text)}' : '0'
-          }
+        for (final id in cs.keys) {'fish_id': id, 'quantity': '${n(cs[id]!.text)}'}
       ],
       'cash_amount': '${n(cash.text)}',
       'upi_amount': '${n(upi.text)}',
@@ -89,16 +81,19 @@ class _CL extends State<CloseScreen> {
   }
 
   Future<void> close() async {
+    final b = body();
+    final key = keyFor(b);
     final closed = await runWithResult(
       context,
       action: () => Api.req(
         'POST',
         '/api/v1/journals/${widget.j['id']}/close',
-        body: body(),
+        body: b,
+        key: key, // safe to retry: the server closes the day only once
       ),
       working: 'Closing your business day...',
       okTitle: 'Day closed successfully',
-      retryable: false,
+      retryable: true,
       failHint: 'Check the journal status before attempting to close again.',
     );
 
@@ -155,8 +150,32 @@ class _CL extends State<CloseScreen> {
               error: tried && !isNum(upi.text) ? 'Type 0 if none' : null,
               onChanged: (_) => setState(() {})),
         ])),
+        extra(),
         const SizedBox(height: 60),
       ]));
+
+  Widget kv(String l, String v) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        Expanded(child: Text(l)),
+        Text(v, style: const TextStyle(fontWeight: FontWeight.w800)),
+      ]));
+
+  /// Other money of today that the server counts in the money check.
+  Widget extra() {
+    final ms = M(widget.j['money_summary']);
+    final ex = nz(ms['expenses_total']);
+    final ug = nz(ms['udhar_given_total']);
+    final ur = nz(ms['udhar_received_total']);
+    if (ex == 0 && ug == 0 && ur == 0) return const SizedBox.shrink();
+    return Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Sect('Also today (used in the money check)', Icons.receipt_long, ocean),
+      if (ex > 0) kv('Expenses', inr(ex)),
+      if (ug > 0) kv('Udhar given (money not received)', inr(ug)),
+      if (ur > 0) kv('Old udhar paid back today', inr(ur)),
+    ]));
+  }
 }
 
 class PreviewView extends StatelessWidget {
@@ -167,6 +186,8 @@ class PreviewView extends StatelessWidget {
     final can = r['can_close'] == true;
     final nc = L(r['sales_normal_customer']);
     final m = M(r['money']);
+    final rc = M(r['reconciliation']);
+    final priced = nc.any((e) => e['value'] != null);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(can ? 'Ready to close' : 'Cannot close yet',
           style: TextStyle(
@@ -178,18 +199,44 @@ class PreviewView extends StatelessWidget {
         Inner(Text('$p', style: const TextStyle(color: coral))),
       if (nc.isNotEmpty) ...[
         const Sect('Walk-in customers took', Icons.people, ocean),
-        tbl([
-          'Fish',
-          'Kg'
-        ], [
-          for (final e in nc) ['${e['fish_name']}', qty(e['quantity'])]
-        ], foot: [
-          'Total',
-          qty(sum(nc, 'quantity'))
-        ], flex: [
-          3,
-          1
-        ]),
+        if (priced)
+          tbl([
+            'Fish',
+            'Kg',
+            'Rate',
+            'Value'
+          ], [
+            for (final e in nc)
+              [
+                '${e['fish_name']}',
+                qty(e['quantity']),
+                e['rate'] == null ? '-' : inr(e['rate']),
+                e['value'] == null ? '-' : inr(e['value'])
+              ]
+          ], foot: [
+            'Total',
+            qty(sum(nc, 'quantity')),
+            '',
+            inr(sum(nc, 'value'))
+          ], flex: [
+            3,
+            1,
+            2,
+            2
+          ])
+        else
+          tbl([
+            'Fish',
+            'Kg'
+          ], [
+            for (final e in nc) ['${e['fish_name']}', qty(e['quantity'])]
+          ], foot: [
+            'Total',
+            qty(sum(nc, 'quantity'))
+          ], flex: [
+            3,
+            1
+          ]),
         const SizedBox(height: 12),
       ],
       if (m.isNotEmpty)
@@ -198,6 +245,10 @@ class PreviewView extends StatelessWidget {
           Mini('UPI', inr(m['upi_amount'])),
           Mini('Total', inr(m['total']), col: teal)
         ]),
+      if (rc.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _recon(rc),
+      ],
       const SizedBox(height: 16),
       if (can)
         FilledButton(
@@ -212,5 +263,64 @@ class PreviewView extends StatelessWidget {
             onPressed: () => Navigator.pop(c, false),
             child: const Text('Go back')),
     ]);
+  }
+
+  Widget _line(String l, String v, {bool bold = false, Color? col}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        Expanded(
+            child: Text(l,
+                style: TextStyle(
+                    fontWeight: bold ? FontWeight.w800 : FontWeight.w500))),
+        Text(v,
+            style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: bold ? 16 : 14,
+                color: col)),
+      ]));
+
+  /// Money check. Information only: it never stops you from closing the day.
+  Widget _recon(Map rc) {
+    final value = nz(rc['sales_value']);
+    final exp = nz(rc['expenses_total']);
+    final ug = nz(rc['udhar_given_total']);
+    final ur = nz(rc['udhar_received_total']);
+    final counted = nz(rc['cash_plus_upi']);
+    final expected = value - exp - ug + ur;
+    final diff = nz(rc['difference_adjusted']);
+    final complete = rc['sales_value_complete'] != false;
+    final missing = [
+      for (final f in L(rc['missing_rate_fish'])) '${f['fish_name']}'
+    ];
+    final ok = diff.abs() < 0.005;
+    return Inner(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Sect('Money check (only for your information)', Icons.fact_check, ocean),
+      _line('Walk-in sales value', inr(value)),
+      if (exp > 0) _line('Minus expenses', inr(exp)),
+      if (ug > 0) _line('Minus udhar given', inr(ug)),
+      if (ur > 0) _line('Plus old udhar paid back', inr(ur)),
+      _line('Money you should have', inr(expected), bold: true),
+      _line('Cash + UPI you typed', inr(counted)),
+      const Divider(height: 14),
+      _line(
+          ok
+              ? 'Matches'
+              : (diff > 0 ? 'Short by' : 'Extra by'),
+          ok ? '' : inr(diff.abs()),
+          bold: true,
+          col: ok ? teal : coral),
+      if (!complete)
+        Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+                missing.isEmpty
+                    ? 'Some walk-in rates are missing, so the value is not complete.'
+                    : 'Walk-in rate missing for ${missing.join(', ')}. Set it in Settings > Walk-in rates.',
+                style: const TextStyle(color: coral, fontSize: 12.5))),
+      const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('This is only a check. You can still close the day.',
+              style: TextStyle(color: Colors.black54, fontSize: 12.5))),
+    ]));
   }
 }
