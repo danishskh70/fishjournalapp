@@ -469,6 +469,7 @@ class _UD extends State<UdharDetailPage> {
 
   Future<void> delUdhar(Map u) async {
     if (!await confirm(context, 'Delete this udhar and its payments?')) return;
+    if (!mounted) return;
     final ok = await runWithResult(
       context,
       action: () =>
@@ -484,6 +485,7 @@ class _UD extends State<UdharDetailPage> {
     if (!await confirm(context, 'Undo this payment? The udhar becomes open again.')) {
       return;
     }
+    if (!mounted) return;
     final ok = await runWithResult(
       context,
       action: () =>

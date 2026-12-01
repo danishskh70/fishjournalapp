@@ -37,6 +37,7 @@ class _TE extends State<TodayEntries> {
 
   Future<void> del(String path, Map e, String what) async {
     if (!await confirm(context, 'Delete this $what?')) return;
+    if (!mounted) return;
 
     final deleted = await runWithResult(
       context,

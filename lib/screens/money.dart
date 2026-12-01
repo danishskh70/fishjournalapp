@@ -178,6 +178,7 @@ class _EP extends State<ExpensesPage> {
 
   Future<void> del(Map e) async {
     if (!await confirm(context, 'Delete this expense?')) return;
+    if (!mounted) return;
     final ok = await runWithResult(
       context,
       action: () => Api.req('DELETE', '/api/v1/expenses/${e['id']}',
@@ -393,6 +394,7 @@ class _SP extends State<SavingsPage> {
 
   Future<void> del(Map e) async {
     if (!await confirm(context, 'Delete this savings entry?')) return;
+    if (!mounted) return;
     final ok = await runWithResult(
       context,
       action: () =>
