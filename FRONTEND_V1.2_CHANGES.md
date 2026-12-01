@@ -46,9 +46,10 @@ flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
 Real phone on the same Wi-Fi: use `http://<your-PC-ip>:8000` (`hostname -I`) and `sudo ufw allow 8000/tcp`.
 Release APK for live use: build WITHOUT `--dart-define` (uses the live address) or give the live https address.
 
-## Honest note
-This was written and checked for syntax here, but NOT compiled or run on a device (no Flutter SDK in this environment).
-Run `flutter analyze` and `flutter test` first, then do the test day below.
+## Verification status
+The release APK has been successfully built and its production signing certificate verified.
+`flutter test` passed. `flutter analyze` has no warnings or errors; remaining findings are informational.
+Real-device installation and the complete business test day are still pending.
 
 ## Test day checklist
 1. Login. Home opens. 2. Start day (no morning stock needed). 3. Add morning stock, and also try "Use yesterday's closing".
