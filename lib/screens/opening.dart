@@ -29,17 +29,31 @@ class _OS extends State<OpeningScreen> {
     try {
       fish = await fetch('/api/v1/fish');
       final rows = L(M(widget.j['stock'])['rows']);
+      final sug = L(M(widget.j['opening_suggestions'])['items']);
       for (final f in fish) {
         final id = f['id'] as int;
         final r = rows
             .cast<dynamic>()
             .firstWhere((x) => x['fish_id'] == id, orElse: () => null);
         final conf = r != null && r['opening_confirmed'] == true;
-        final q = r == null
+        // New backend: suggestions are a separate list. Old backend: fields on the row.
+        final s = sug
+            .cast<dynamic>()
+            .firstWhere((x) => x['fish_id'] == id, orElse: () => null);
+        final sugQ = s == null
             ? 0
-            : nz(conf ? r['opening_quantity'] : r['suggested_opening']);
+            : nz(s['confirmed'] == true && s['confirmed_quantity'] != null
+                ? s['confirmed_quantity']
+                : s['quantity']);
+        final q = conf
+            ? nz(r['opening_quantity'])
+            : (r != null && r['suggested_opening'] != null
+                ? nz(r['suggested_opening'])
+                : sugQ);
         cs[id] = TextEditingController(text: q > 0 ? fmt(q) : '');
-        prev[id] = r == null ? 0 : nz(r['previous_closing']);
+        prev[id] = r != null && r['previous_closing'] != null
+            ? nz(r['previous_closing'])
+            : (s == null ? 0 : nz(s['quantity']));
         if (q > 0) sel.add(id);
       }
     } on ApiException catch (e) {

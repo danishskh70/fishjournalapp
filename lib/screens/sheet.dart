@@ -88,7 +88,7 @@ class _DS extends State<DaySheet> {
       return;
     try {
       await Api.req('POST', '/api/v1/journals/${j!['id']}/reopen',
-          body: {'confirm': true});
+          body: {'confirm': true, 'reason': 'Corrected from app'});
       if (!mounted) return;
       toast(context, 'Day opened again. Correct it, then End of Day.');
       Navigator.pop(context);

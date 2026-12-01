@@ -1,0 +1,32 @@
+import 'package:flutter/material.dart';
+
+class OnePageScrollPhysics extends PageScrollPhysics {
+  const OnePageScrollPhysics({super.parent});
+
+  @override
+  double getTargetPixels(
+    ScrollMetrics position,
+    Tolerance tolerance,
+    double velocity,
+  ) {
+    final dimension = position.viewportDimension;
+    if (dimension <= 0) return position.pixels;
+
+    final page = position.pixels / dimension;
+    int targetPage;
+
+    if (velocity > tolerance.velocity) {
+      targetPage = page.floor() + 1;
+    } else if (velocity < -tolerance.velocity) {
+      targetPage = page.ceil() - 1;
+    } else {
+      targetPage = page.round();
+    }
+
+    final minPage = (position.minScrollExtent / dimension).round();
+    final maxPage = (position.maxScrollExtent / dimension).round();
+    final boundedPage = targetPage.clamp(minPage, maxPage);
+
+    return boundedPage * dimension;
+  }
+}

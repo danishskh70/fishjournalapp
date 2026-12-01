@@ -35,8 +35,15 @@ class _CL extends State<CloseScreen> {
 
   Map<String, dynamic> body() {
     final ids = <int>{...cs.keys};
-    for (final f in fish) {
-      ids.add(f['id'] as int);
+    // Every fish that is in the day's stock (includes confirmed-zero rows).
+    for (final r in L(M(widget.j['stock'])['rows'])) {
+      ids.add(r['fish_id'] as int);
+    }
+    // Old backend only (no opening_suggestions key): keep sending all active fish as before.
+    if (!widget.j.containsKey('opening_suggestions')) {
+      for (final f in fish) {
+        ids.add(f['id'] as int);
+      }
     }
     return {
       'stocks': [
