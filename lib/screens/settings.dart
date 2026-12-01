@@ -7,6 +7,10 @@ import '../core/store.dart';
 import '../core/ui.dart';
 import '../core/update.dart';
 import '../core/result.dart';
+import 'activity.dart';
+import 'money.dart';
+import 'rates.dart';
+import 'udhar.dart';
 
 class SettingsPage extends StatelessWidget {
   final VoidCallback onLogout;
@@ -77,6 +81,18 @@ class SettingsPage extends StatelessWidget {
         item(c, Icons.hotel, 'Hotels', 'Add hotels and agreed rates',
             () => go(c, const MasterPage(kind: 'hotels'))),
         item(c, Icons.storefront, 'Shop name', 'Shown on Home', () => shop(c)),
+        const SizedBox(height: 8),
+        const Sect('Money', Icons.account_balance_wallet, coral),
+        item(c, Icons.person_add, 'Udhar', 'Credit given to people, clear when paid',
+            () => go(c, const UdharPage())),
+        item(c, Icons.receipt_long, 'Expenses', 'Ice, transport, labour and more',
+            () => go(c, const ExpensesPage())),
+        item(c, Icons.savings, 'Savings', 'Money you put aside',
+            () => go(c, const SavingsPage())),
+        item(c, Icons.sell, 'Walk-in rates', 'Rate per kg for normal customers',
+            () => go(c, const NormalRatesPage())),
+        item(c, Icons.history_edu, 'Activity log', 'Who changed or deleted what',
+            () => go(c, const ActivityPage())),
         const SizedBox(height: 8),
         const Sect('App', Icons.phone_android, ocean),
         item(

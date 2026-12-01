@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/api.dart';
+import '../core/ids.dart';
 import '../core/ui.dart';
 import '../core/result.dart';
 
@@ -16,6 +17,8 @@ class _OS extends State<OpeningScreen> {
   final cs = <int, TextEditingController>{};
   final prev = <int, num>{};
   final sel = <int>[];
+  final wasConfirmed = <int>{}; // fish whose opening is already saved on the server
+  bool hasSuggestions = false;
   bool ok = false;
   String? err;
 
@@ -29,18 +32,24 @@ class _OS extends State<OpeningScreen> {
     try {
       fish = await fetch('/api/v1/fish');
       final rows = L(M(widget.j['stock'])['rows']);
+      // Yesterday's closing comes as a separate list of suggestions (it is not stock).
+      final sugs = L(M(widget.j['opening_suggestions'])['items']);
+      hasSuggestions = M(widget.j['opening_suggestions'])['available'] == true &&
+          sugs.isNotEmpty;
       for (final f in fish) {
         final id = f['id'] as int;
         final r = rows
             .cast<dynamic>()
             .firstWhere((x) => x['fish_id'] == id, orElse: () => null);
+        final s = sugs
+            .cast<dynamic>()
+            .firstWhere((x) => x['fish_id'] == id, orElse: () => null);
         final conf = r != null && r['opening_confirmed'] == true;
-        final q = r == null
-            ? 0
-            : nz(conf ? r['opening_quantity'] : r['suggested_opening']);
-        cs[id] = TextEditingController(text: q > 0 ? fmt(q) : '');
-        prev[id] = r == null ? 0 : nz(r['previous_closing']);
-        if (q > 0) sel.add(id);
+        final q = conf ? nz(r['opening_quantity']) : (s == null ? 0 : nz(s['quantity']));
+        cs[id] = TextEditingController(text: (q > 0 || conf) ? fmt(q) : '');
+        prev[id] = s == null ? 0 : nz(s['quantity']);
+        if (conf) wasConfirmed.add(id);
+        if (q > 0 || conf) sel.add(id);
       }
     } on ApiException catch (e) {
       err = e.message;
@@ -82,6 +91,7 @@ class _OS extends State<OpeningScreen> {
     }
   }
 
+  /// Morning stock is optional. Only the fish you list are put into today's stock.
   Future<void> save() async {
     for (final id in sel) {
       if (!isNum(cs[id]!.text)) {
@@ -89,27 +99,61 @@ class _OS extends State<OpeningScreen> {
         return;
       }
     }
+    final removed = wasConfirmed.where((id) => !sel.contains(id)).toList();
+    if (sel.isEmpty && removed.isEmpty) {
+      Navigator.pop(context, true); // nothing to save: skipping is allowed
+      return;
+    }
+    final key = newKey(); // same key on every retry of this save
+    final jid = widget.j['id'];
     final saved = await runWithResult(
       context,
-      action: () => Api.req(
-        'PUT',
-        '/api/v1/journals/${widget.j['id']}/opening-stock',
-        body: {
-          'items': [
-            for (final f in fish)
-              {
-                'fish_id': f['id'],
-                'quantity':
-                    sel.contains(f['id']) ? '${n(cs[f['id']]!.text)}' : '0'
-              }
-          ],
-        },
-      ),
+      action: () async {
+        for (final id in removed) {
+          await Api.req('DELETE', '/api/v1/journals/$jid/opening-stock/$id');
+        }
+        if (sel.isNotEmpty) {
+          await Api.req(
+            'PUT',
+            '/api/v1/journals/$jid/opening-stock',
+            key: key,
+            body: {
+              'items': [
+                for (final id in sel)
+                  {'fish_id': id, 'quantity': '${n(cs[id]!.text)}'}
+              ],
+            },
+          );
+        }
+      },
       working: 'Saving morning stock...',
       okTitle: 'Morning stock saved',
       retryable: true,
     );
 
+    if (saved && mounted) Navigator.pop(context, true);
+  }
+
+  /// One tap: yesterday's closing becomes today's morning stock for every fish.
+  Future<void> useYesterday() async {
+    if (!await confirm(context,
+        "Use yesterday's closing as today's morning stock for all fish?")) {
+      return;
+    }
+    if (!mounted) return;
+    final key = newKey();
+    final saved = await runWithResult(
+      context,
+      action: () => Api.req(
+        'PUT',
+        '/api/v1/journals/${widget.j['id']}/opening-stock',
+        key: key,
+        body: {'accept_all_suggestions': true},
+      ),
+      working: 'Saving morning stock...',
+      okTitle: 'Morning stock saved',
+      retryable: true,
+    );
     if (saved && mounted) Navigator.pop(context, true);
   }
 
@@ -121,11 +165,20 @@ class _OS extends State<OpeningScreen> {
           : SafeArea(
               child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: FilledButton(
-                      onPressed: save,
-                      child: Text(sel.isEmpty
-                          ? 'Start with no stock'
-                          : 'Confirm morning stock')))),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (hasSuggestions)
+                      OutlinedButton(
+                          onPressed: useYesterday,
+                          child: const Text("Use yesterday's closing for all")),
+                    if (hasSuggestions) const SizedBox(height: 8),
+                    FilledButton(
+                        onPressed: save,
+                        child: Text(sel.isEmpty
+                            ? (wasConfirmed.isEmpty
+                                ? 'Skip morning stock'
+                                : 'Remove morning stock')
+                            : 'Confirm morning stock')),
+                  ]))),
       body: !ok
           ? const Center(child: CircularProgressIndicator())
           : err != null
@@ -134,7 +187,7 @@ class _OS extends State<OpeningScreen> {
                       padding: const EdgeInsets.all(24), child: Text(err!)))
               : ListView(padding: const EdgeInsets.all(16), children: [
                   const Text(
-                      "Check what you really have today. Yesterday's number is only a hint.",
+                      "Optional. Add only the fish you have in hand now. Yesterday's number is only a hint.",
                       style: TextStyle(color: Colors.black54)),
                   const SizedBox(height: 12),
                   if (fish.isEmpty)

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/api.dart';
+import '../core/ids.dart';
 import '../core/jobs.dart';
 import '../core/store.dart';
 import '../core/ui.dart';
@@ -29,6 +30,9 @@ class _EF extends State<EntryFlow> {
   final hotelRates = <int, String>{};
   final lastRate = <int, String>{};
   final paid = TextEditingController();
+  final note = TextEditingController();
+  // Sale only: kg still in stock today per fish (null = could not load, then the server checks).
+  Map<int, num>? stockLeft;
   String mode = 'cash';
   bool paidTouched = false;
 
@@ -49,6 +53,18 @@ class _EF extends State<EntryFlow> {
       p.sort((a, b) =>
           (('${b['id']}' == last) ? 1 : 0) - (('${a['id']}' == last) ? 1 : 0));
       parties = p;
+      if (widget.sale) {
+        try {
+          final d = await Api.req('GET', '/api/v1/journals/${widget.journalId}');
+          final left = <int, num>{};
+          for (final r in L(M(M(d)['stock'])['rows'])) {
+            left[r['fish_id'] as int] = nz(r['current_stock']);
+          }
+          stockLeft = left;
+        } catch (_) {
+          stockLeft = null;
+        }
+      }
       err = null;
     } on ApiException catch (e) {
       err = e.message;
@@ -135,6 +151,12 @@ class _EF extends State<EntryFlow> {
         h = d.isEmpty
             ? 'No agreed rate for this hotel. Type the rate.'
             : 'Agreed rate ₹$d. Change only for this sale.';
+        if (stockLeft != null) {
+          final left = stockLeft![id] ?? 0;
+          h = left > 0
+              ? 'In stock: ${qty(left)} kg. $h'
+              : 'Not in stock today. Add morning stock or a purchase first.';
+        }
       } else {
         d = lastRate[id] ?? '';
         h = d.isEmpty
@@ -156,6 +178,14 @@ class _EF extends State<EntryFlow> {
       if (n(qc[id]!.text) <= 0 || effRate(id) <= 0) {
         toast(context, 'Fill kg and rate for ${fishName(id)}');
         return;
+      }
+      if (widget.sale && stockLeft != null) {
+        final left = stockLeft![id] ?? 0;
+        if (n(qc[id]!.text) > left + 0.0001) {
+          toast(context,
+              'Only ${qty(left)} kg of ${fishName(id)} in stock. You typed ${qty(n(qc[id]!.text))} kg.');
+          return;
+        }
       }
     }
     if (!paidTouched) paid.text = fmt(total);
@@ -188,7 +218,6 @@ class _EF extends State<EntryFlow> {
     final items = <Map<String, dynamic>>[];
 
     for (final id in sel) {
-      final a = amt(id);
       final rateTxt = fmt(effRate(id));
 
       final it = <String, dynamic>{
@@ -203,13 +232,8 @@ class _EF extends State<EntryFlow> {
         final def = hotelRates[id];
         it['rate'] = (def != null && n(def) == effRate(id)) ? null : rateTxt;
       } else {
-        final pay = left >= a ? a : left;
-        left = r2(left - pay);
         it['rate'] = rateTxt;
-        it['paid'] = fmt(pay);
-        it['mode'] = pay > 0 ? mode : null;
       }
-
       items.add(it);
     }
 
@@ -223,6 +247,12 @@ class _EF extends State<EntryFlow> {
       'status': 'waiting',
       'note': '',
       'items': items,
+      // New style: the whole bill is sent in one request with its own Idempotency-Key.
+      'batch': true,
+      'key': newKey(),
+      if (!widget.sale) 'paid': fmt(r2(n(paid.text))),
+      if (!widget.sale) 'mode': r2(n(paid.text)) > 0 ? mode : null,
+      if (!widget.sale) 'bill_note': note.text.trim(),
     };
 
     final saved = await runWithResult(
@@ -287,8 +317,11 @@ class _EF extends State<EntryFlow> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final f in fish)
             FilterChip(
-                label:
-                    Text('${f['name']}', style: const TextStyle(fontSize: 15)),
+                label: Text(
+                    widget.sale && stockLeft != null
+                        ? '${f['name']} \u2022 ${qty(stockLeft![f['id']] ?? 0)} kg'
+                        : '${f['name']}',
+                    style: const TextStyle(fontSize: 15)),
                 selected: sel.contains(f['id']),
                 onSelected: (_) => toggle(f['id'] as int)),
           if (!widget.sale)
@@ -407,6 +440,12 @@ class _EF extends State<EntryFlow> {
         ], selected: {
           mode
         }, onSelectionChanged: (s) => setState(() => mode = s.first)),
+        const SizedBox(height: 10),
+        TextField(
+            controller: note,
+            maxLength: 500,
+            decoration: const InputDecoration(
+                labelText: 'Note (optional)', counterText: '')),
         const SizedBox(height: 10),
         Panel(
             child: Row(

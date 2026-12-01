@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- DEBUG builds only: lets the app talk to a test server on your own computer over http.
+         Release builds (the APK you give to the client) are not affected. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

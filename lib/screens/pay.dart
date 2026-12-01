@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/api.dart';
+import '../core/ids.dart';
 import '../core/ui.dart';
 import '../core/result.dart';
 
@@ -21,6 +22,9 @@ class _PS extends State<PayScreen> {
   String mode = 'cash';
   DateTime? dt;
   final a = TextEditingController();
+  final note = TextEditingController();
+  // One key per payment screen: pressing Save again after a lost answer cannot pay twice.
+  final String payKey = newKey();
   bool ready = false;
   String? loadErr;
 
@@ -57,6 +61,7 @@ class _PS extends State<PayScreen> {
         a.text = fmt(nz(ex['amount']));
         mode = '${ex['payment_mode']}' == 'upi' ? 'upi' : 'cash';
         dt = DateTime.tryParse('${ex['payment_date']}');
+        note.text = '${ex['note'] ?? ''}';
       } else {
         p = widget.partyId;
       }
@@ -100,6 +105,8 @@ class _PS extends State<PayScreen> {
       'amount': fmt(amt),
       'payment_mode': mode,
       if (dt != null) 'payment_date': isoDate(dt!),
+      if (note.text.trim().isNotEmpty || widget.existing != null)
+        'note': note.text.trim(),
     };
 
     final ex = widget.existing;
@@ -110,7 +117,7 @@ class _PS extends State<PayScreen> {
       context,
       action: () async {
         if (ex == null) {
-          await Api.req('POST', base, body: body);
+          await Api.req('POST', base, body: body, key: payKey);
         } else {
           await Api.req('PUT', '$base/${ex['id']}', body: body);
         }
@@ -136,10 +143,8 @@ class _PS extends State<PayScreen> {
       working: ex == null ? 'Saving payment...' : 'Updating payment...',
       okTitle: ex == null ? 'Payment saved' : 'Payment updated',
       autoClose: false,
-      retryable: ex != null,
-      failHint: ex == null
-          ? 'Do not record this payment again yet. Check the payment ledger first. If it is already there, do not save it again.'
-          : null,
+      retryable: true, // safe: the same key is sent again, the server saves it once
+      failHint: null,
       okLines: (result) {
         final d = result as Map;
         return [
@@ -229,6 +234,12 @@ class _PS extends State<PayScreen> {
               icon: const Icon(Icons.calendar_today),
               label: Text(
                   'Date: ${dt == null ? 'Today' : niceDate(isoDate(dt!))}')),
+          const SizedBox(height: 12),
+          TextField(
+              controller: note,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                  labelText: 'Note (optional)', counterText: '')),
           if (widget.existing == null && n(a.text) > out + 0.001)
             const Padding(
                 padding: EdgeInsets.only(top: 12),

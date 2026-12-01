@@ -5,8 +5,11 @@ import '../core/jobs.dart';
 import '../core/store.dart';
 import '../core/ui.dart';
 import 'close.dart';
+import 'money.dart';
 import 'opening.dart';
+import 'rates.dart';
 import 'sheet.dart';
+import 'udhar.dart';
 import 'work.dart';
 
 class HomePage extends StatefulWidget {
@@ -28,9 +31,8 @@ class _HS extends State<HomePage> {
   Map? get jn => dash == null ? null : dash!['journal'] as Map?;
   bool get closed => jn != null && '${jn!['status']}' == 'closed';
   List get stock => L(dash?['stock_overview']);
-  bool get openingDone =>
-      jn != null &&
-      (closed || stock.any((r) => r['opening_confirmed'] == true));
+  // Morning stock is optional now: an open day is ready for work at once.
+  bool get openingDone => jn != null;
 
   Map get purchaseTotals => M(M(today?['purchases'])['totals']);
 
@@ -211,10 +213,29 @@ class _HS extends State<HomePage> {
     try {
       await Api.req('POST', '/api/v1/journals', body: {'business_date': ds});
     } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
-      return;
+      if (e.errCode == 'older_open_journal') {
+        // The server says an older day is still open: take the owner to that day.
+        final od = '${M(e.body?['open_journal'])['business_date'] ?? ''}';
+        if (mounted) toast(context, e.message);
+        if (od.isNotEmpty && mounted) await openWork(date: od);
+        if (mounted) load(quiet: true);
+        return;
+      }
+      if (e.errCode != 'journal_exists') {
+        if (mounted) toast(context, e.message);
+        return;
+      }
+      // already started (for example by a second phone): carry on
     }
     await openOpening();
+  }
+
+  Future<void> addExpense() async {
+    if (await showExpenseSheet(context) && mounted) load(quiet: true);
+  }
+
+  Future<void> giveUdhar() async {
+    if (await showUdharSheet(context) && mounted) load(quiet: true);
   }
 
   Future<void> openOpening() async {
@@ -259,20 +280,23 @@ class _HS extends State<HomePage> {
       title = 'Business not started';
       btn = "Start Today's Business";
       on = start;
-    } else if (!openingDone) {
-      title = 'Confirm morning stock';
-      sub = 'Check the fish you really have.';
-      btn = 'Confirm morning stock';
-      on = openOpening;
     } else if (!closed) {
       title = 'Business is open';
-      sub = 'Record purchases and hotel sales.';
+      sub = stock.isEmpty
+          ? 'No morning stock added. That is fine. Add it if you have some.'
+          : 'Record purchases and hotel sales.';
       btn = 'Continue Business';
       on = () => openWork();
-      second = TextButton(
-          onPressed: endDay,
-          child:
-              const Text('End of Day', style: TextStyle(color: Colors.white)));
+      second = Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        TextButton(
+            onPressed: openOpening,
+            child: Text(stock.isEmpty ? 'Add morning stock' : 'Morning stock',
+                style: const TextStyle(color: Colors.white))),
+        TextButton(
+            onPressed: endDay,
+            child: const Text('End of Day',
+                style: TextStyle(color: Colors.white))),
+      ]);
     } else {
       title = 'Business closed';
       sub = 'Today is saved.';
@@ -304,6 +328,19 @@ class _HS extends State<HomePage> {
             accTab.value = tab;
             shellTab.value = 1;
           },
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t,
+                style: const TextStyle(color: Colors.black54, fontSize: 12)),
+            const SizedBox(height: 6),
+            Text(inr(v),
+                style: TextStyle(
+                    color: col, fontWeight: FontWeight.w800, fontSize: 22)),
+          ])));
+
+  Widget card(String t, dynamic v, Color col, VoidCallback on) => Expanded(
+      child: Panel(
+          onTap: on,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(t,
@@ -355,12 +392,24 @@ class _HS extends State<HomePage> {
           const SizedBox(height: 14),
           const JobTray(),
           hero(),
+          if (jn != null && !closed) const RatesBanner(),
           const SizedBox(height: 14),
           Row(children: [
             owe('Hotels owe you', dash!['hotel_outstanding_total'], teal, 0),
             const SizedBox(width: 12),
             owe('You owe suppliers', dash!['supplier_outstanding_total'], coral,
                 1),
+          ]),
+          Row(children: [
+            card('Udhar to get', dash!['udhar_outstanding_total'], ocean,
+                () => push(const UdharPage())),
+            const SizedBox(width: 12),
+            card('Savings', dash!['savings_balance'], teal,
+                () => push(const SavingsPage())),
+          ]),
+          Row(children: [
+            act('Expense', Icons.receipt_long, coral, addExpense),
+            act('Give udhar', Icons.person_add, ocean, giveUdhar),
           ]),
           const SizedBox(height: 16),
           if (jn != null &&
